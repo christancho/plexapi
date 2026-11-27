@@ -786,6 +786,72 @@ func TestSessionsHardwareTranscodeFields(t *testing.T) {
 	}
 }
 
+// TestSessionsTranscodeProgressFields pins the transcoder-progress fields in
+// the shape Plex 1.43.5 sends them (observed 2026-11-27): speed and
+// maxOffsetAvailable as decimals, throttled as 0/1, viewOffset in
+// milliseconds on the item. Each is nil when absent, and a malformed value
+// leaves the rest of the payload decodable.
+func TestSessionsTranscodeProgressFields(t *testing.T) {
+	srv, _ := fixtureServer(t, map[string]string{
+		"/status/sessions": `{"MediaContainer":{"Metadata":[
+			{"sessionKey":"1","viewOffset":150000,
+			 "TranscodeSession":{"throttled":"0","complete":"0","progress":2.0999999046325684,
+				"speed":0.80000001192092896,"maxOffsetAvailable":156.03103103103109,"timeStamp":1795798935.4834611}},
+			{"sessionKey":"2","viewOffset":"60000",
+			 "TranscodeSession":{"throttled":true,"speed":"1.5","maxOffsetAvailable":"300"}},
+			{"sessionKey":"3","TranscodeSession":{"videoDecision":"transcode"}},
+			{"sessionKey":"4","viewOffset":"soon","User":{"id":"9","title":"bob"},
+			 "TranscodeSession":{"throttled":"maybe","speed":"fast","maxOffsetAvailable":null}}]}}`,
+	})
+	got, err := newTestClient(t, srv).Sessions(t.Context())
+	if err != nil {
+		t.Fatalf("Sessions() = %v, want a decoded payload despite malformed fields", err)
+	}
+	if len(got) != 4 {
+		t.Fatalf("Sessions() returned %d sessions, want 4", len(got))
+	}
+	num := func(f *FlexFloat64) string {
+		if f == nil {
+			return "absent"
+		}
+		if !f.Valid() {
+			return "invalid"
+		}
+		return strconv.FormatFloat(f.Float64(), 'g', -1, 64)
+	}
+	flag := func(b *FlexBool) string {
+		if b == nil {
+			return "absent"
+		}
+		if !b.Valid() {
+			return "invalid"
+		}
+		return strconv.FormatBool(b.Bool())
+	}
+	tests := []struct {
+		name, speed, maxOffset, throttled, viewOffset string
+	}{
+		{name: "numbers as Plex sends them", speed: "0.800000011920929", maxOffset: "156.0310310310311", throttled: "false", viewOffset: "150000"},
+		{name: "quoted numbers", speed: "1.5", maxOffset: "300", throttled: "true", viewOffset: "60000"},
+		{name: "no progress fields", speed: "absent", maxOffset: "absent", throttled: "absent", viewOffset: "absent"},
+		{name: "malformed fields", speed: "invalid", maxOffset: "absent", throttled: "invalid", viewOffset: "invalid"},
+	}
+	for i, tt := range tests {
+		ts := got[i].TranscodeSession
+		if ts == nil {
+			t.Errorf("%s: TranscodeSession = nil", tt.name)
+			continue
+		}
+		if s, m, th, v := num(ts.Speed), num(ts.MaxOffsetAvailable), flag(ts.Throttled), num(got[i].ViewOffset); s != tt.speed || m != tt.maxOffset || th != tt.throttled || v != tt.viewOffset {
+			t.Errorf("%s: speed/maxOffsetAvailable/throttled/viewOffset = %s/%s/%s/%s, want %s/%s/%s/%s",
+				tt.name, s, m, th, v, tt.speed, tt.maxOffset, tt.throttled, tt.viewOffset)
+		}
+	}
+	if bad := got[3]; bad.User == nil || bad.User.Title != "bob" {
+		t.Errorf("fields beside the malformed ones = %+v, want them decoded", bad)
+	}
+}
+
 func TestActivities(t *testing.T) {
 	srv, seen := fixtureServer(t, map[string]string{
 		"/activities": `{"MediaContainer":{"size":6,"Activity":[

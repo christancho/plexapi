@@ -126,6 +126,92 @@ func TestFlexBoolReuseResets(t *testing.T) {
 	}
 }
 
+func TestFlexFloat64(t *testing.T) {
+	tests := []struct {
+		in        string
+		want      float64
+		wantValid bool
+	}{
+		{in: `0.80000001192092896`, want: 0.80000001192092896, wantValid: true},
+		{in: `"0.80000001192092896"`, want: 0.80000001192092896, wantValid: true},
+		{in: `156.03103103103109`, want: 156.03103103103109, wantValid: true},
+		{in: `12`, want: 12, wantValid: true},
+		{in: `"12"`, want: 12, wantValid: true},
+		{in: `-1.5`, want: -1.5, wantValid: true},
+		{in: `1e3`, want: 1000, wantValid: true},
+		{in: `"1e3"`, want: 1000, wantValid: true},
+		{in: `0`, wantValid: true},
+		{in: `null`, wantValid: true},
+		{in: `""`, wantValid: true},
+		{in: `"null"`},
+		{in: `1e999`},
+		{in: `"-1e999"`},
+		{in: `"NaN"`},
+		{in: `"Inf"`},
+		{in: `"0x1p-2"`},
+		{in: `"1_000"`},
+		{in: `"+1"`},
+		{in: `".5"`},
+		{in: `" 1"`},
+		{in: `"1 "`},
+		{in: `"fast"`},
+		{in: `true`},
+		{in: `{}`},
+		{in: `[1]`},
+	}
+	for _, tt := range tests {
+		t.Run(tt.in, func(t *testing.T) {
+			var f FlexFloat64
+			if err := json.Unmarshal([]byte(tt.in), &f); err != nil {
+				t.Fatalf("Unmarshal(%s) err = %v, want nil (FlexFloat64 never fails)", tt.in, err)
+			}
+			if f.Float64() != tt.want || f.Valid() != tt.wantValid {
+				t.Errorf("Unmarshal(%s) = Float64 %v Valid %v, want Float64 %v Valid %v",
+					tt.in, f.Float64(), f.Valid(), tt.want, tt.wantValid)
+			}
+		})
+	}
+}
+
+// TestFlexFloat64ReuseResets pins that decoding into a used value overwrites
+// both the value and the validity bit.
+func TestFlexFloat64ReuseResets(t *testing.T) {
+	var f FlexFloat64
+	for _, step := range []struct {
+		in        string
+		want      float64
+		wantValid bool
+	}{
+		{in: `1.5`, want: 1.5, wantValid: true},
+		{in: `"fast"`},
+		{in: `null`, wantValid: true},
+		{in: `"2.5"`, want: 2.5, wantValid: true},
+		{in: `"\u0031"`, want: 1, wantValid: true},
+	} {
+		if err := json.Unmarshal([]byte(step.in), &f); err != nil {
+			t.Fatalf("Unmarshal(%s) err = %v", step.in, err)
+		}
+		if f.Float64() != step.want || f.Valid() != step.wantValid {
+			t.Errorf("after Unmarshal(%s): Float64 %v Valid %v, want %v %v", step.in, f.Float64(), f.Valid(), step.want, step.wantValid)
+		}
+	}
+}
+
+// TestFlexFloat64DirectCall pins that UnmarshalJSON called outside
+// encoding/json, with input the decoder never hands it, still neither fails
+// nor panics.
+func TestFlexFloat64DirectCall(t *testing.T) {
+	for _, in := range []string{"", `"`, `"unterminated`} {
+		f := FlexFloat64{value: 9}
+		if err := f.UnmarshalJSON([]byte(in)); err != nil {
+			t.Errorf("UnmarshalJSON(%q) err = %v, want nil", in, err)
+		}
+		if f.Valid() || f.Float64() != 0 {
+			t.Errorf("UnmarshalJSON(%q) = Float64 %v Valid %v, want 0 invalid", in, f.Float64(), f.Valid())
+		}
+	}
+}
+
 func TestRatingKeyValidate(t *testing.T) {
 	tests := []struct {
 		key     RatingKey

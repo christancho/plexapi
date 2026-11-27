@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"math"
 	"strconv"
 )
 
@@ -129,6 +130,64 @@ func (b *FlexBool) UnmarshalJSON(data []byte) error {
 	return nil
 }
 
+// FlexFloat64 decodes a Plex JSON decimal sent as a number or a quoted
+// number, such as a transcode's speed or its offsets. Null and an empty
+// string decode to 0; a pointer field of this type stays nil when the field
+// is absent or null.
+//
+// Decoding never fails, for the reason given on FlexBool: any other value,
+// a non-finite one included, decodes to 0 and Valid reports false. The zero
+// value is a valid 0. FlexFloat64 is decode-only: it has no MarshalJSON, so
+// encoding one writes {}.
+type FlexFloat64 struct {
+	value   float64
+	invalid bool
+}
+
+var _ json.Unmarshaler = (*FlexFloat64)(nil)
+
+// Float64 returns the decoded value; 0 when Valid is false.
+func (f *FlexFloat64) Float64() float64 { return f.value }
+
+// Valid reports whether the wire value was one of the accepted forms.
+func (f *FlexFloat64) Valid() bool { return !f.invalid }
+
+// UnmarshalJSON decodes the accepted forms and never returns an error.
+func (f *FlexFloat64) UnmarshalJSON(data []byte) error {
+	text := string(data)
+	switch {
+	case text == "null":
+		*f = FlexFloat64{}
+		return nil
+	case len(data) > 0 && data[0] == '"':
+		if err := json.Unmarshal(data, &text); err != nil {
+			*f = FlexFloat64{invalid: true}
+			return nil
+		}
+		if text == "" {
+			*f = FlexFloat64{}
+			return nil
+		}
+	}
+	v, ok := parseFinite(text)
+	*f = FlexFloat64{value: v, invalid: !ok}
+	return nil
+}
+
+// parseFinite parses text written as a JSON number into a finite float64.
+// The JSON check rejects the forms strconv.ParseFloat also takes, such as
+// "Inf", "NaN", hex and underscores; the finite check rejects an overflow.
+func parseFinite(text string) (float64, bool) {
+	if text == "" || text[0] != '-' && (text[0] < '0' || text[0] > '9') || !json.Valid([]byte(text)) {
+		return 0, false
+	}
+	v, err := strconv.ParseFloat(text, 64)
+	if err != nil || math.IsInf(v, 0) || math.IsNaN(v) {
+		return 0, false
+	}
+	return v, true
+}
+
 // RatingKey is Plex's opaque numeric-string identifier for a library item
 // (movie, show, season, episode) or section. The type exists so keys are
 // validated once at the API boundary instead of being interpolated into URL
@@ -156,9 +215,14 @@ func (r RatingKey) Validate() error {
 //
 // LastViewedAt and ViewCount are the token's account's watch state, nil
 // when absent; AddedAt and UpdatedAt are Unix seconds, <= 0 when unknown.
+// ViewOffset is the playback position in milliseconds, nil when absent: on
+// a session item it is where the player is now. It is a FlexFloat64, though
+// Plex sends whole milliseconds, so an odd value on one item cannot make a
+// whole listing undecodable.
 type Item struct {
 	LastViewedAt         *FlexInt64        `json:"lastViewedAt,omitempty"`
 	ViewCount            *FlexInt          `json:"viewCount,omitempty"`
+	ViewOffset           *FlexFloat64      `json:"viewOffset,omitempty"`
 	User                 *SessionUser      `json:"User,omitempty"`
 	TranscodeSession     *TranscodeSession `json:"TranscodeSession,omitempty"`
 	Session              *SessionBandwidth `json:"Session,omitempty"`
@@ -305,18 +369,29 @@ type SessionBandwidth struct {
 // when Plex omits them, and TranscodeHwDecoding / TranscodeHwEncoding name
 // the hardware API Plex reports for that stage (for example "vaapi"),
 // empty when it reports none.
+//
+// Speed, Throttled and MaxOffsetAvailable report the transcoder's progress
+// and are nil when Plex omits them. Speed is the transcoder's rate as a
+// multiple of real time. Throttled is true while Plex holds the transcoder
+// back because it is far enough ahead of the player. MaxOffsetAvailable is
+// how far into the item, in seconds, the transcoder has output; subtract the
+// item's ViewOffset, which is in milliseconds, to get how far it is ahead of
+// the player.
 type TranscodeSession struct {
-	TranscodeHwRequested    *FlexBool `json:"transcodeHwRequested,omitempty"`
-	TranscodeHwFullPipeline *FlexBool `json:"transcodeHwFullPipeline,omitempty"`
-	TranscodeHwDecoding     string    `json:"transcodeHwDecoding"`
-	TranscodeHwEncoding     string    `json:"transcodeHwEncoding"`
-	VideoDecision           string    `json:"videoDecision"`
-	AudioDecision           string    `json:"audioDecision"`
-	SubtitleDecision        string    `json:"subtitleDecision"`
-	SourceVideoCodec        string    `json:"sourceVideoCodec"`
-	SourceAudioCodec        string    `json:"sourceAudioCodec"`
-	VideoCodec              string    `json:"videoCodec"`
-	AudioCodec              string    `json:"audioCodec"`
+	TranscodeHwRequested    *FlexBool    `json:"transcodeHwRequested,omitempty"`
+	TranscodeHwFullPipeline *FlexBool    `json:"transcodeHwFullPipeline,omitempty"`
+	Throttled               *FlexBool    `json:"throttled,omitempty"`
+	Speed                   *FlexFloat64 `json:"speed,omitempty"`
+	MaxOffsetAvailable      *FlexFloat64 `json:"maxOffsetAvailable,omitempty"`
+	TranscodeHwDecoding     string       `json:"transcodeHwDecoding"`
+	TranscodeHwEncoding     string       `json:"transcodeHwEncoding"`
+	VideoDecision           string       `json:"videoDecision"`
+	AudioDecision           string       `json:"audioDecision"`
+	SubtitleDecision        string       `json:"subtitleDecision"`
+	SourceVideoCodec        string       `json:"sourceVideoCodec"`
+	SourceAudioCodec        string       `json:"sourceAudioCodec"`
+	VideoCodec              string       `json:"videoCodec"`
+	AudioCodec              string       `json:"audioCodec"`
 }
 
 // Section is a library section from GET /library/sections. ScannedAt is

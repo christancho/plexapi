@@ -1,7 +1,9 @@
 package plexapi
 
 import (
+	"bytes"
 	"encoding/json"
+	"math"
 	"strconv"
 	"testing"
 )
@@ -54,6 +56,37 @@ func FuzzFlexBool(f *testing.F) {
 		}
 		if !b.Valid() && b.Bool() {
 			t.Errorf("FlexBool(%s) is invalid but reads true", data)
+		}
+	})
+}
+
+// FuzzFlexFloat64 asserts decoding never fails, an invalid value always reads
+// as 0, a valid one is finite, and a bare number agrees with
+// strconv.ParseFloat whenever that parses it to a finite value.
+func FuzzFlexFloat64(f *testing.F) {
+	for _, s := range []string{`0.8`, `"0.8"`, `null`, `""`, `-3`, `1e999`, `"NaN"`, `"Inf"`, `"0x1p-2"`, `"fast"`, `{}`, `[1]`, ` 7`} {
+		f.Add([]byte(s))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		if !json.Valid(data) {
+			return // the decoder rejects malformed JSON before UnmarshalJSON runs
+		}
+		var fl FlexFloat64
+		if err := json.Unmarshal(data, &fl); err != nil {
+			t.Fatalf("FlexFloat64(%s) err = %v, want nil", data, err)
+		}
+		v := fl.Float64()
+		if !fl.Valid() && v != 0 {
+			t.Errorf("FlexFloat64(%s) is invalid but reads %v", data, v)
+		}
+		if math.IsInf(v, 0) || math.IsNaN(v) {
+			t.Errorf("FlexFloat64(%s) = %v, want a finite value", data, v)
+		}
+		var num json.Number
+		if json.Unmarshal(data, &num) == nil && !bytes.HasPrefix(bytes.TrimSpace(data), []byte(`"`)) {
+			if want, err := strconv.ParseFloat(num.String(), 64); err == nil && (!fl.Valid() || v != want) {
+				t.Errorf("FlexFloat64(%s) = %v valid %v, want %v", data, v, fl.Valid(), want)
+			}
 		}
 	})
 }

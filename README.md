@@ -79,7 +79,7 @@ client, err := plexapi.New(serverURL, plexapi.Token(token), plexapi.WithCACertPE
 - Activity and server reads are `Sessions`, `History`, `WalkHistory`, `Activities`, `UpdateStatus`, `Identity`, `Accounts`, `AdminAccount`, `Providers`, `StatisticsResources` and `StatisticsBandwidth`.
 - Writes are `SetAudioStream`, `SetSubtitleStream`, `DisableSubtitles` and `RefreshMetadata`. `NewTV(token).SharedServers(machineID)` lists a server's shared users from plex.tv.
 - `WalkSectionItems` and `WalkHistory` read a large listing one `Page` at a time.
-- `FlexInt64` and `FlexBool` read fields Plex sends in more than one form.
+- `FlexInt64`, `FlexFloat64` and `FlexBool` read fields Plex sends in more than one form.
 - To decode into your own types, pass a path builder such as `MetadataPath` to `FetchMetadata`, `FetchMetadataList` or `FetchDirectory`. `Get` calls any endpoint no typed call covers.
 - Errors are `ErrNotFound`, `*StatusError` with `IsTransient`, `*ResponseTooLargeError`, `IsNotFound` and `IsConfigError`.
 
